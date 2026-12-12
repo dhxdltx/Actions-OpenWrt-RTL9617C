@@ -66,8 +66,9 @@ luci-i18n-package-manager-zh-cn
 luci-compat
 luci-lua-runtime
 ucode-mod-lua
-dnsmasq-full
-dnsmasq_full_ipset
+!dnsmasq-full
+!dnsmasq_full_ipset
+dnsmasq
 ip-full
 luci-i18n-frpc-zh-cn
 luci-i18n-zerotier-zh-cn
@@ -168,3 +169,18 @@ luci-app-pkg-installer
 # Squishy Bird 小游戏（dhxdltx/luci-app-squishybird，src-link feed: squishybird）
 # ---------------------------------------------------------------
 luci-app-squishybird
+
+# ---------------------------------------------------------------
+# IPTV v2 融合套件（rtl9617c feed: luci-app-rtl9617c-iptv-v2）
+# 注：WITH_RTP2HTTPD 依赖 rtp2httpd 只存在于 immortalwrt/packages，
+#     默认源码 lyq1996 的官方 feed 没有，故显式关闭，只校验主包与两个子包。
+# ---------------------------------------------------------------
+luci-app-rtl9617c-iptv-v2
+rtl9617c-iptv-m2u-joiner
+rtl9617c-iptv-msd
+!luci-app-rtl9617c-iptv-v2_WITH_RTP2HTTPD
+
+# ---------------------------------------------------------------
+# 状态页温度挂件（rtl9617c_toys feed）
+# ---------------------------------------------------------------
+luci-app-rtl9617c-status-temp
