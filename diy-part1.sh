@@ -22,8 +22,12 @@ echo "=========================================="
 # 修复 crysister/rtl9617c-immortalwrt 上游 image/Makefile 中的包名拼写错误：
 # net/conntrack-tools 只产出 conntrack / conntrackd，没有名为 conntrack-tools 的包，
 # 在 PER_DEVICE_ROOTFS=y 下会导致最后 apk 组装 rootfs 报 "conntrack-tools (no such package)"。
-IMG_MK="target/linux/rtl9617c/image/Makefile"
-if [ -f "$IMG_MK" ] && grep -qw 'conntrack-tools' "$IMG_MK"; then
+# 2026-12-22 起上游将 target/linux/rtl9617c 更名为 target/linux/taurus，这里动态探测。
+IMG_MK=""
+for candidate in target/linux/taurus/image/Makefile target/linux/rtl9617c/image/Makefile; do
+  if [ -f "$candidate" ]; then IMG_MK="$candidate"; break; fi
+done
+if [ -n "$IMG_MK" ] && grep -qw 'conntrack-tools' "$IMG_MK"; then
   sed -i 's/\bconntrack-tools\b/conntrack/g' "$IMG_MK"
   echo "✅ 已修正 $IMG_MK 中的 conntrack-tools -> conntrack"
 fi
@@ -95,6 +99,14 @@ if [ -f "$FTTR_CORE_FEED/fttr/Makefile" ] && [ -f "$FTTR_CORE_FEED/tyfza1-cane-f
 else
   echo "::error::openwrt-fttr 缺少 fttr/Makefile 或 tyfza1-cane-fpga/Makefile"
   exit 1
+fi
+# 2026-12-22 上游 target 由 rtl9617c 更名为 taurus，但 LazuliKao/openwrt-fttr@main
+# 的 tyfza1-cane-fpga 仍写死 DEPENDS:=@TARGET_rtl9617c，在 taurus 源码下会被
+# defconfig 静默剔除（不报错）。放宽为双目标作用域，兼容新旧源码。
+CANE_MK="$FTTR_CORE_FEED/tyfza1-cane-fpga/Makefile"
+if [ -f "$CANE_MK" ] && grep -q 'DEPENDS:=@TARGET_rtl9617c$' "$CANE_MK"; then
+  sed -i 's/DEPENDS:=@TARGET_rtl9617c$/DEPENDS:=@(TARGET_taurus||TARGET_rtl9617c)/' "$CANE_MK"
+  echo "✅ 已放宽 $CANE_MK 目标作用域 -> @(TARGET_taurus||TARGET_rtl9617c)"
 fi
 
 FTTR_LUCI_FEED="${GITHUB_WORKSPACE:-$PWD}/fttr_luci-feed"

@@ -39,10 +39,11 @@ on:
         default: 'youhua_pt1500_h10_2p5g'
         type: choice
         options:
-          # ---- rtl9617c（lyq1996 / crysister 两源码都支持）----
+          # ---- taurus / rtl9617c（lyq1996 / crysister 两源码都支持）----
           - youhua_pt1500_h10_2p5g
           - youhua_pt1500_h01_2p5g
           - youhua_pt1570_h10_cu_2p5g
+          - youhua_pt1570_h10_ct_2p5g
           - tianyi_tyfza1_2p5g
           - tianyi_tyfca1_2p5g
           - youhua_pt1570_r10_4ge
@@ -79,19 +80,20 @@ on:
 # =========================================================
 # 机型表（与上面 profile 下拉的 options 一一对应，改机型时两处一起改）
 #
-#   rtl9617c/generic —— lyq1996 / crysister 两源码都支持（9 个）:
+#   taurus/generic（旧分支为 rtl9617c/generic）—— lyq1996 / crysister 两源码都支持（10 个）:
 #     youhua_pt1500_h10_2p5g   （友华 PT1500-H10 2.5G，含原生 FXS 电话口）
 #     youhua_pt1500_h01_2p5g   （友华 PT1500-H01 2.5G，无电话口）
 #     youhua_pt1570_h10_cu_2p5g（友华 PT1570-H10-CU 2.5G，Wi-Fi 6 + WFO）
+#     youhua_pt1570_h10_ct_2p5g（友华 PT1570-H10-CT 2.5G，Wi-Fi 6 + WFO + FXS）
 #     tianyi_tyfza1_2p5g       （天邑 TYFZA1 2.5G FPGA，Wi-Fi 6 + WFO + FXS）
-#     tianyi_tyfca1_2p5g       （天邑 TYFCA1 2.5G GPON ONT / RTL9607DM，新机型）
+#     tianyi_tyfca1_2p5g       （天邑 TYFCA1 2.5G GPON ONT / RTL9607DM）
 #     youhua_pt1570_r10_4ge    （友华 PT1570-R10 4GE，Wi-Fi 6 + WFO）
 #     tianyi_tyfza1_4ge        （天邑 TYFZA1 4GE FPGA 版）
 #     tianyi_tyfza1_2p5g_asic  （天邑 TYFZA1 2.5G ASIC / UMM1001M 版）
 #     tianyi_tyfza1_4ge_asic   （天邑 TYFZA1 4GE ASIC / UMM1001M 版）
 #
-#   说明：2026-12 上游两边机型表已对齐。旧版只有 crysister/immortalwrt 提供的
-#   4GE / ASIC 三个机型，lyq1996/refactor 已在 12-06 补齐，故不再区分源码限制。
+#   说明：2026-12-22 上游两边均把 target/linux/rtl9617c 更名为 target/linux/taurus，
+#   机型表已对齐；workflow 会按源码目录自动探测使用 taurus 或 rtl9617c 符号。
 #
 # ⚠ 上游新增机型时，这里、profile.options 和下面的 ALLOWED 都要补，
 #   否则下拉里选不到 / 校验会被拒。
@@ -153,7 +155,7 @@ jobs:
         echo "=========================================="
         # 机型必须属于所选 SoC，否则后面 defconfig 会静默剔除 TARGET_DEVICE
         case "${SOC}" in
-          rtl9617c) ALLOWED="youhua_pt1500_h10_2p5g youhua_pt1500_h01_2p5g youhua_pt1570_h10_cu_2p5g tianyi_tyfza1_2p5g tianyi_tyfca1_2p5g youhua_pt1570_r10_4ge tianyi_tyfza1_4ge tianyi_tyfza1_2p5g_asic tianyi_tyfza1_4ge_asic all" ;;
+          rtl9617c) ALLOWED="youhua_pt1500_h10_2p5g youhua_pt1500_h01_2p5g youhua_pt1570_h10_cu_2p5g youhua_pt1570_h10_ct_2p5g tianyi_tyfza1_2p5g tianyi_tyfca1_2p5g youhua_pt1570_r10_4ge tianyi_tyfza1_4ge tianyi_tyfza1_2p5g_asic tianyi_tyfza1_4ge_asic all" ;;
           *) echo "::error::未知 SoC: ${SOC}（只支持 rtl9617c）"; exit 1 ;;
         esac
         ok=0
@@ -327,15 +329,31 @@ jobs:
         #   并把 TARGET_DEVICE_PACKAGES_<conf>_DEVICE_<profile> 清空，
         #   让 image/*.mk 的清单原样生效。20 台设备各自拿自己的包，不再互相牵扯。
         # ============================================================
-        sed -i -E "/^CONFIG_TARGET_rtl9617c[=_]|^# CONFIG_TARGET_rtl9617c[ =_]/d" .config
+        # 2026-12-22 起 lyq1996/refactor 与 crysister/immortalwrt 均把 target
+        # 从 rtl9617c 更名为 taurus（BOARD:=taurus），rtl9617c-packages 里所有
+        # 专用包的依赖作用域也改为 @(TARGET_taurus||TARGET_rtl9617c)。
+        # 若仍写死 CONFIG_TARGET_rtl9617c=y，make defconfig 会静默丢弃该无效符号、
+        # 回落到默认 target，导致所有 RTL9617C 专属包被静默剔除（不报错）。
+        # 这里按源码目录动态探测，同时兼容仍使用旧目录名的分支。
+        if [ -d target/linux/taurus ]; then
+          TARGET=taurus
+        elif [ -d target/linux/rtl9617c ]; then
+          TARGET=rtl9617c
+        else
+          echo "::error::源码中既没有 target/linux/taurus 也没有 target/linux/rtl9617c，无法锁定目标平台"
+          exit 1
+        fi
+        echo "ℹ️ 探测到目标平台目录: target/linux/${TARGET}"
+
+        sed -i -E "/^CONFIG_TARGET_(taurus|rtl9617c)[=_]|^# CONFIG_TARGET_(taurus|rtl9617c)[ =_]/d" .config
         sed -i -E "/^CONFIG_TARGET_DEVICE_|^# CONFIG_TARGET_DEVICE_/d" .config
         sed -i -E "/^CONFIG_TARGET_ALL_PROFILES|^# CONFIG_TARGET_ALL_PROFILES/d" .config
         sed -i -E "/^CONFIG_TARGET_MULTI_PROFILE|^# CONFIG_TARGET_MULTI_PROFILE/d" .config
         sed -i -E "/^CONFIG_TARGET_PER_DEVICE_ROOTFS|^# CONFIG_TARGET_PER_DEVICE_ROOTFS/d" .config
 
         {
-          echo "CONFIG_TARGET_rtl9617c=y"
-          echo "CONFIG_TARGET_rtl9617c_generic=y"
+          echo "CONFIG_TARGET_${TARGET}=y"
+          echo "CONFIG_TARGET_${TARGET}_generic=y"
           if [ "${PROFILE}" = "all" ]; then
             echo "CONFIG_TARGET_ALL_PROFILES=y"
             echo "CONFIG_TARGET_MULTI_PROFILE=y"
@@ -345,9 +363,9 @@ jobs:
             echo "CONFIG_TARGET_MULTI_PROFILE=y"
             echo "CONFIG_TARGET_PER_DEVICE_ROOTFS=y"
             # (B) 里只勾这一台
-            echo "CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_${PROFILE}=y"
+            echo "CONFIG_TARGET_DEVICE_${TARGET}_generic_DEVICE_${PROFILE}=y"
             # 清空 per-device 的包覆盖，让 image/Makefile 的 DEVICE_PACKAGES 原样生效
-            echo "CONFIG_TARGET_DEVICE_PACKAGES_rtl9617c_generic_DEVICE_${PROFILE}=\"\""
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_${TARGET}_generic_DEVICE_${PROFILE}=\"\""
           fi
         } >> .config
 
@@ -355,8 +373,8 @@ jobs:
         # 重复会让 kconfig 按「最后一个生效」，含义完全不可控。
         echo "--- 追加后符号唯一性检查 ---"
         for sym in \
-          "CONFIG_TARGET_rtl9617c" \
-          "CONFIG_TARGET_rtl9617c_generic"
+          "CONFIG_TARGET_${TARGET}" \
+          "CONFIG_TARGET_${TARGET}_generic"
         do
           n=$(grep -cE "^${sym}=" .config || true)
           echo "  ${sym} = ${n} 处"
@@ -367,7 +385,7 @@ jobs:
           fi
         done
 
-        echo "✅ 已锁定 target: rtl9617c/generic  device: ${PROFILE}"
+        echo "✅ 已锁定 target: ${TARGET}/generic  device: ${PROFILE}"
         # defconfig 输出留档：后面要检查有没有 choice state 冲突。
         # `set -e` 下用 || 显式处理，避免失败被吞掉。
         DC_LOG="${RUNNER_TEMP}/defconfig.log"
@@ -379,14 +397,21 @@ jobs:
         grep -E "^(CONFIG_|# CONFIG_)" "${DC_LOG}" >/dev/null 2>&1 || true
         tail -5 "${DC_LOG}"
         echo "--- defconfig 之后的实际选择 ---"
-        grep -E "^CONFIG_TARGET_(rtl9617c|DEVICE|ALL_PROFILES|MULTI_PROFILE|PER_DEVICE_ROOTFS)" .config || true
+        grep -E "^CONFIG_TARGET_(${TARGET}|DEVICE|ALL_PROFILES|MULTI_PROFILE|PER_DEVICE_ROOTFS)" .config || true
 
         # 任何 "changes choice state" 都说明 .config 里给同一个 choice 写了两个成员。
         # 这种冲突 kconfig 只 warning 不报错，代价是符号被静默抹掉 —— 必须拦下。
         if grep -q "changes choice state" "${DC_LOG}"; then
           echo "::error::defconfig 出现 choice state 冲突（同一 choice 写了多个成员）"
           grep -n -B2 "changes choice state" "${DC_LOG}" | sed 's/^/::error::  /'
-          echo "::error::常见原因：同时写了 CONFIG_TARGET_MULTI_PROFILE=y 和 CONFIG_TARGET_rtl9617c_generic_DEVICE_<profile>=y"
+          echo "::error::常见原因：同时写了 CONFIG_TARGET_MULTI_PROFILE=y 和 CONFIG_TARGET_${TARGET}_generic_DEVICE_<profile>=y"
+          exit 1
+        fi
+
+        # 硬校验：defconfig 后必须是本 target（不能回落到其他默认 target）
+        if ! grep -q "^CONFIG_TARGET_${TARGET}=y" .config; then
+          echo "::error::目标平台 ${TARGET} 没生效！defconfig 后的实际 target:"
+          grep -E "^CONFIG_TARGET_[a-z0-9_]+=y" .config | head -20 | sed 's/^/::error::  /' || true
           exit 1
         fi
 
@@ -403,17 +428,17 @@ jobs:
           fi
 
           # 单机型在 MULTI_PROFILE=y 下由 (B) 决定编哪台。
-          if ! grep -q "^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_${PROFILE}=y" .config; then
-            echo "::error::设备没被选中: CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_${PROFILE}=y"
+          if ! grep -q "^CONFIG_TARGET_DEVICE_${TARGET}_generic_DEVICE_${PROFILE}=y" .config; then
+            echo "::error::设备没被选中: CONFIG_TARGET_DEVICE_${TARGET}_generic_DEVICE_${PROFILE}=y"
             echo "::error::实际勾中的设备:"
-            grep -oE "^CONFIG_TARGET_DEVICE_rtl9617c_[A-Za-z0-9]+_DEVICE_[A-Za-z0-9_.-]+=y" .config \
+            grep -oE "^CONFIG_TARGET_DEVICE_${TARGET}_[A-Za-z0-9]+_DEVICE_[A-Za-z0-9_.-]+=y" .config \
               | sed 's/^/::error::  /' || true
-            echo "::error::上面没有输出时，多半是 PROFILE 名与 target/linux/rtl9617c/image/Makefile 里 define Device/<name> 不一致"
+            echo "::error::上面没有输出时，多半是 PROFILE 名与 target/linux/${TARGET}/image/Makefile 里 define Device/<name> 不一致"
             exit 1
           fi
 
           # 反向校验：只允许这一台。多勾了会一起编，白烧 runner。
-          EXTRA=$(grep -oE "^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_[A-Za-z0-9_.-]+=y" .config \
+          EXTRA=$(grep -oE "^CONFIG_TARGET_DEVICE_${TARGET}_generic_DEVICE_[A-Za-z0-9_.-]+=y" .config \
             | sed 's/.*_DEVICE_//; s/=y$//' | grep -vx "${PROFILE}" || true)
           if [ -n "${EXTRA}" ]; then
             echo "::error::除 ${PROFILE} 外还勾中了: ${EXTRA}（会被一起编进固件）"
