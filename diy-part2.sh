@@ -40,6 +40,32 @@ if [ -f "$FTTR_PKG_MK" ] \
 fi
 
 # ---------------------------------------------------------
+# 0b. 修复 rtl9617c-pon-control 的 Rust sysroot 错位（lyq1996 下必现）
+#
+# 上游 Makefile 用 RTL9617C_CARGO?= 优先探测 staging_dir/host/bin/cargo，
+# 在 lyq1996 主树（带 tools/rust + 工具链缓存）会命中 OpenWrt 自建的
+# rustc/cargo；而它随后调用的 `rustup target add ...` 只把 rust-std 装进
+# ~/.rustup 的 sysroot，修不到 OpenWrt host rustc 的 sysroot，导致
+# cargo 编译报 E0463: can't find crate for `core`。
+# 环境准备已装好 rustup + aarch64-unknown-linux-musl，这里固定让该包
+# 使用 rustup 的 cargo/rustc，使 RUSTC 与 target 处于同一 sysroot。
+# ---------------------------------------------------------
+PON_MK="feeds/rtl9617c/rtl9617c-pon-control/Makefile"
+RUSTUP_CARGO="${HOME}/.cargo/bin/cargo"
+RUSTUP_RUSTC="${HOME}/.cargo/bin/rustc"
+if [ -f "$PON_MK" ] && [ -x "$RUSTUP_CARGO" ] && [ -x "${HOME}/.cargo/bin/rustup" ]; then
+  RUSTUP_SYSROOT="$("$RUSTUP_RUSTC" --print sysroot 2>/dev/null || true)"
+  if [ -n "$RUSTUP_SYSROOT" ] \
+     && [ ! -d "$RUSTUP_SYSROOT/lib/rustlib/aarch64-unknown-linux-musl" ]; then
+    "${HOME}/.cargo/bin/rustup" target add aarch64-unknown-linux-musl || true
+  fi
+  if grep -q '^RTL9617C_CARGO?=' "$PON_MK"; then
+    sed -i 's|^RTL9617C_CARGO?=.*|RTL9617C_USE_HOST_RUST := 0\nRTL9617C_CARGO := $(HOME)/.cargo/bin/cargo|' "$PON_MK"
+    echo "✅ 已固定 rtl9617c-pon-control 使用 rustup 的 cargo/rustc（规避 sysroot 错位）"
+  fi
+fi
+
+# ---------------------------------------------------------
 # 1. 修改 config_generate 的默认值（首次开机生成的 /etc/config/system）
 #   只动时区，LAN / 主机名等保持上游。
 # ---------------------------------------------------------
