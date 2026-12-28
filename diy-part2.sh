@@ -18,8 +18,26 @@
 set -euo pipefail
 
 echo "=========================================="
-echo "默认值定制：时区 (diy-part2.sh)"
+echo "默认值定制：时区与源码兼容补丁 (diy-part2.sh)"
 echo "=========================================="
+
+# ---------------------------------------------------------
+# 0. 兼容 lyq1996 主树的 Rust Kconfig 约束（openwrt-fttr / luci-app-fttr）
+#
+# lyq1996/rtl9617c-openwrt 的 include/rust-values.mk 给 RUST_ARCH_DEPENDS
+# 追加了 @USE_RUST_TOOLCHAIN，而 feeds/rtl9617c/openwrt-fttr/fttr/Makefile
+# 的 DEPENDS 含 $(RUST_ARCH_DEPENDS)。默认未启用 USE_RUST_TOOLCHAIN，
+# openwrt-fttr 会被 make defconfig 静默剔除，连带依赖它的 luci-app-fttr 失效。
+# 该包实际通过 PKG_BUILD_DEPENDS:=rust/host + 构建环境预装的 cargo 编译，
+# 不需要 Kconfig 层的 @USE_RUST_TOOLCHAIN 门槛；crysister 源码无此约束。
+# ---------------------------------------------------------
+FTTR_PKG_MK="feeds/rtl9617c/openwrt-fttr/fttr/Makefile"
+if [ -f "$FTTR_PKG_MK" ] \
+   && grep -q '@USE_RUST_TOOLCHAIN' include/rust-values.mk 2>/dev/null \
+   && grep -Fq 'DEPENDS:=$(RUST_ARCH_DEPENDS)' "$FTTR_PKG_MK"; then
+  sed -i 's/DEPENDS:=\$(RUST_ARCH_DEPENDS)/DEPENDS:=/' "$FTTR_PKG_MK"
+  echo "✅ 已移除 openwrt-fttr 对 USE_RUST_TOOLCHAIN 的 Kconfig 约束（lyq1996 兼容）"
+fi
 
 # ---------------------------------------------------------
 # 1. 修改 config_generate 的默认值（首次开机生成的 /etc/config/system）

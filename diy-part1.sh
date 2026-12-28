@@ -56,11 +56,12 @@ clone() {  # clone <url> <dir> [branch]
 # FTTR feeds（设备：天邑 TYFZA1 / RTL9617C）
 #
 # 1) fengUi/PonWRT-TYFZA1-FTTR：只保留 tyfza1-fttr-olt（当前默认关闭，
-#    留着方便切换）。它与下面两个包都会装 luci-app-fttr.json，不能同时开；
+#    留着方便切换）。它与 openwrt-fttr 都会装 luci-app-fttr.json，不能同时开；
 #    其余 4 个目录要么不是独立 OpenWrt 包，要么与新 feed 同名，全部清掉。
-# 2) LazuliKao/openwrt-fttr @ feat/tianyi-tyfza1：Rust 后端 + TYFZA1 FPGA 驱动
-# 3) crysister/luci-app-rtl9617c-fttr @ package：配套 LuCI 控制中心
-# 这两个分支正是 crysister/rtl9617c-packages 里的子模块指向版本。
+# 2) LazuliKao/openwrt-fttr @ main：Rust 后端 + TYFZA1 FPGA 驱动。
+#    配套 LuCI 控制中心 luci-app-fttr 由上游 rtl9617c feed 的子模块提供
+#    （与 crysister/luci-app-rtl9617c-fttr @ package 同版本），不再单独接入
+#    fttr_luci feed —— 该仓库 Makefile 直接在根下，src-link 无法生成索引。
 # ---------------------------------------------------------
 FTTR_FEED="${GITHUB_WORKSPACE:-$PWD}/fttr-feed"
 if [ ! -d "$FTTR_FEED" ]; then
@@ -107,21 +108,6 @@ CANE_MK="$FTTR_CORE_FEED/tyfza1-cane-fpga/Makefile"
 if [ -f "$CANE_MK" ] && grep -q 'DEPENDS:=@TARGET_rtl9617c$' "$CANE_MK"; then
   sed -i 's/DEPENDS:=@TARGET_rtl9617c$/DEPENDS:=@(TARGET_taurus||TARGET_rtl9617c)/' "$CANE_MK"
   echo "✅ 已放宽 $CANE_MK 目标作用域 -> @(TARGET_taurus||TARGET_rtl9617c)"
-fi
-
-FTTR_LUCI_FEED="${GITHUB_WORKSPACE:-$PWD}/fttr_luci-feed"
-if ! clone https://github.com/crysister/luci-app-rtl9617c-fttr.git "$FTTR_LUCI_FEED" package; then
-  echo "::error::luci-app-rtl9617c-fttr (package) 拉取失败"
-  exit 1
-fi
-if [ -f "$FTTR_LUCI_FEED/Makefile" ]; then
-  if ! grep -q 'src-link fttr_luci ' feeds.conf.default; then
-    echo "src-link fttr_luci $FTTR_LUCI_FEED" >> feeds.conf.default
-    echo "✅ 已追加 FTTR LuCI feed: $FTTR_LUCI_FEED"
-  fi
-else
-  echo "::error::$FTTR_LUCI_FEED/Makefile 不存在"
-  exit 1
 fi
 
 # ---------------------------------------------------------
@@ -175,7 +161,38 @@ ADD_LUCKY=false         # luci-app-lucky（DDNS + socat）
 USES_IMMORTAL_LUCI=false
 if [ -f feeds.conf.default ] && grep -qi 'immortalwrt/luci' feeds.conf.default; then
   USES_IMMORTAL_LUCI=true
-  echo "ℹ️ 检测到上游 feeds 使用 immortalwrt/luci（自带 homeproxy / zerotier LuCI）"
+  echo "ℹ️ 检测到上游 feeds 使用 immortalwrt/luci（自带 argon / homeproxy / zerotier LuCI）"
+fi
+
+# ---------------------------------------------------------
+# luci-theme-argon（官方 OpenWrt luci feed 没有此主题，从 immortalwrt/luci 稀疏拉取）
+# 两处兼容改写：
+#   1) include ../../luci.mk -> $(TOPDIR)/feeds/luci/luci.mk
+#   2) 移除 immortalwrt 专有的 +wget-any 依赖（官方 packages feed 无此包）
+# ---------------------------------------------------------
+if [ "$USES_IMMORTAL_LUCI" = "true" ]; then
+  echo "⏭️ 跳过 clone luci-theme-argon（immortalwrt/luci feed 已自带，避免重名包冲突）"
+else
+  ARGON_TMP="$(mktemp -d)/immortal-luci-argon"
+  echo "--- sparse clone immortalwrt/luci themes/luci-theme-argon ---"
+  if git clone --depth 1 --filter=blob:none --sparse -b master https://github.com/immortalwrt/luci "$ARGON_TMP" 2>&1 | tail -3 \
+     && git -C "$ARGON_TMP" sparse-checkout set themes/luci-theme-argon \
+     && [ -f "$ARGON_TMP/themes/luci-theme-argon/Makefile" ]; then
+    rm -rf "$PKG_DIR/luci-theme-argon"
+    cp -r "$ARGON_TMP/themes/luci-theme-argon" "$PKG_DIR/luci-theme-argon"
+    sed -i 's|include \.\./\.\./luci\.mk|include $(TOPDIR)/feeds/luci/luci.mk|' "$PKG_DIR/luci-theme-argon/Makefile"
+    sed -i 's/+wget-any //g' "$PKG_DIR/luci-theme-argon/Makefile"
+    if grep -qE '\.\./\.\./luci\.mk|\+wget-any' "$PKG_DIR/luci-theme-argon/Makefile"; then
+      echo "::error::luci-theme-argon Makefile 兼容改写失败"
+      exit 1
+    fi
+    echo "✅ 已就绪: luci-theme-argon（luci.mk 路径与 wget-any 依赖已修正）"
+  else
+    echo "::error::luci-theme-argon 拉取失败"
+    rm -rf "$ARGON_TMP"
+    exit 1
+  fi
+  rm -rf "$ARGON_TMP"
 fi
 
 # ---------------------------------------------------------
